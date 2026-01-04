@@ -1,4 +1,7 @@
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{bail, Context, Result};
 use opencv::{
@@ -39,32 +42,80 @@ fn ensure_runtime_paths() -> Result<()> {
 
 fn run() -> Result<()> {
     let config = Config::from_env()?;
-    let mut screen_bgr = capture_primary_screen_bgr()?;
     let template = load_template(&config.template_path)?;
+    let screens = Screen::all().context("Unable to enumerate displays")?;
 
-    if template.cols() > screen_bgr.cols() || template.rows() > screen_bgr.rows() {
-        bail!("Template image is larger than the captured screen");
+    if screens.is_empty() {
+        bail!("No displays detected");
     }
 
-    if let Some((rect, score)) = find_template(&screen_bgr, &template, config.threshold)? {
-        println!(
-            "Matched template at ({}, {}) with score {:.3}",
-            rect.x, rect.y, score
-        );
+    let mut any_match = false;
 
-        if let Some(output_path) = &config.annotated_output {
-            draw_match(&mut screen_bgr, rect)?;
-            imgcodecs::imwrite(
-                output_path.to_string_lossy().as_ref(),
-                &screen_bgr,
-                &core::Vector::<i32>::new(),
+    for (idx, screen) in screens.iter().enumerate() {
+        let mut screen_bgr = capture_screen_bgr(screen).with_context(|| {
+            format!(
+                "Failed to capture screen (id={}, position=({}, {}))",
+                screen.display_info.id, screen.display_info.x, screen.display_info.y
             )
-            .with_context(|| format!("Failed to save annotated image to {output_path:?}"))?;
-            println!("Annotated screenshot saved to {}", output_path.display());
+        })?;
+
+        if template.cols() > screen_bgr.cols() || template.rows() > screen_bgr.rows() {
+            println!(
+                "Skipping screen #{} ({}x{}): template is larger than this screen.",
+                idx + 1,
+                screen_bgr.cols(),
+                screen_bgr.rows()
+            );
+            continue;
         }
-    } else {
+
+        if let Some((rect, score)) = find_template(&screen_bgr, &template, config.threshold)? {
+            any_match = true;
+            let global_x = rect.x + screen.display_info.x;
+            let global_y = rect.y + screen.display_info.y;
+            println!(
+                "Matched template on screen #{} (id={}) at local ({}, {}) / global ({}, {}) with score {:.3}",
+                idx + 1,
+                screen.display_info.id,
+                rect.x,
+                rect.y,
+                global_x,
+                global_y,
+                score
+            );
+
+            if let Some(base_path) = &config.annotated_output {
+                draw_match(&mut screen_bgr, rect)?;
+                let output_path =
+                    annotated_output_path(base_path, idx, screens.len()).with_context(|| {
+                        format!("Failed to build annotated path for screen {}", idx + 1)
+                    })?;
+                imgcodecs::imwrite(
+                    output_path.to_string_lossy().as_ref(),
+                    &screen_bgr,
+                    &core::Vector::<i32>::new(),
+                )
+                .with_context(|| {
+                    format!("Failed to save annotated image to {output_path:?}")
+                })?;
+                println!(
+                    "Annotated screenshot for screen #{} saved to {}",
+                    idx + 1,
+                    output_path.display()
+                );
+            }
+        } else {
+            println!(
+                "Template not found on screen #{} (threshold {:.2}). Try lowering the threshold or using a sharper template.",
+                idx + 1,
+                config.threshold
+            );
+        }
+    }
+
+    if !any_match {
         println!(
-            "Template not found with threshold {:.2}. Try lowering the threshold or using a sharper template.",
+            "Template not found on any screen with threshold {:.2}.",
             config.threshold
         );
     }
@@ -144,13 +195,7 @@ fn load_template(path: &PathBuf) -> Result<Mat> {
     Ok(template)
 }
 
-fn capture_primary_screen_bgr() -> Result<Mat> {
-    let screen = Screen::all()
-        .context("Unable to enumerate displays")?
-        .into_iter()
-        .next()
-        .context("No displays detected")?;
-
+fn capture_screen_bgr(screen: &Screen) -> Result<Mat> {
     let image = screen.capture().context("Failed to capture screen")?;
     let width = image.width() as i32;
     let height = image.height() as i32;
@@ -167,6 +212,28 @@ fn capture_primary_screen_bgr() -> Result<Mat> {
         Mat::new_rows_cols_with_default(height, width, core::CV_8UC3, Scalar::all(0.0))?;
     bgr.data_bytes_mut()?.copy_from_slice(&bgr_buf);
     Ok(bgr)
+}
+
+fn annotated_output_path(base: &PathBuf, idx: usize, total: usize) -> Result<PathBuf> {
+    if total <= 1 {
+        return Ok(base.clone());
+    }
+
+    let stem = base
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("annotated");
+    let ext = base.extension().and_then(|s| s.to_str()).unwrap_or("png");
+    let parent = base.parent().filter(|p| !p.as_os_str().is_empty());
+
+    let file_name = format!("{stem}_screen{}.{}", idx + 1, ext);
+    let output = if let Some(parent) = parent {
+        parent.join(file_name)
+    } else {
+        Path::new(&file_name).to_path_buf()
+    };
+
+    Ok(output)
 }
 
 struct Config {
