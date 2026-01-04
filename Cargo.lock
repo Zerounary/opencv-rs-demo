@@ -581,7 +581,6 @@ dependencies = [
 name = "opencv-rs-demo"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "opencv",
  "screenshots",
 ]

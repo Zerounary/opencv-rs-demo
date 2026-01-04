@@ -4,6 +4,14 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-anyhow = "1.0"
 opencv = "0.94"
-screenshots = "0.8"
+screenshots = { version = "0.8", optional = true }
+
+[features]
+default = ["screen"]
+screen = ["dep:screenshots"]
+
+[[bin]]
+name = "opencv-rs-demo"
+path = "src/main.rs"
+required-features = ["screen"]
