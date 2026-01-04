@@ -1,0 +1,6 @@
+[env]
+LLVM_CONFIG_PATH = "D:/Develop/LLVM/bin/llvm-config.exe"
+LIBCLANG_PATH = "D:/Develop/LLVM/bin"
+OPENCV_INCLUDE_PATHS = "E:/software/opencv/opencv/build/include"
+OPENCV_LINK_PATHS = "E:/software/opencv/opencv/build/x64/vc16/lib"
+OPENCV_LINK_LIBS = "opencv_world4130"
